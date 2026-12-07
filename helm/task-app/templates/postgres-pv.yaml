@@ -1,0 +1,24 @@
+{{- if and .Values.postgres.persistence.enabled .Values.postgres.persistence.createPV }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: postgres-pv
+  labels:
+    {{- include "task-app.labels" . | nindent 4 }}
+spec:
+  capacity:
+    storage: {{ .Values.postgres.persistence.size }}
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.postgres.persistence.storageClassName }}
+  hostPath:
+    path: {{ .Values.postgres.persistence.hostPath }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ .Values.postgres.persistence.nodeAffinityHostname }}
+{{- end }}

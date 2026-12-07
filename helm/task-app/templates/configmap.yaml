@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "task-app.labels" . | nindent 4 }}
+data:
+  POSTGRES_HOST: {{ .Values.config.postgresHost | quote }}
+  POSTGRES_USER: {{ .Values.config.postgresUser | quote }}
+  POSTGRES_DATABASE: {{ .Values.config.postgresDatabase | quote }}
+  POSTGRES_DB: {{ .Values.config.postgresDb | quote }}
+  REDIS_HOST: {{ .Values.config.redisHost | quote }}
+  REQUEST_ORIGIN: {{ .Values.config.requestOrigin | quote }}

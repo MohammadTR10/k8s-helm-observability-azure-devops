@@ -1,15 +1,24 @@
 # =============================================================================
-# Production-Grade CI/CD Pipeline - Azure DevOps
+# CI/CD Pipeline - Azure DevOps (Docker Buildx + Helm Deploy to K8s)
 # =============================================================================
 # Features:
-# 1. Zero plaintext secrets in Git (Uses Azure Service Connection).
-# 2. Multi-stage Docker Buildx with registry caching.
-# 3. Immutable image tagging using Build ID (No reliance on :latest).
-# 4. Dependency-ordered Kubernetes manifest deployment (Secret -> ConfigMap -> Services).
-# 5. Automated Rollout verification to guarantee Zero Downtime.
+# 1. Auto-triggers on git push to master/main (ignores pure doc/monitoring edits).
+# 2. Zero plaintext secrets in Git (Uses Azure Service Connection).
+# 3. Multi-stage Docker Buildx with registry caching.
+# 4. Immutable image tagging using Build ID (No reliance on :latest).
+# 5. Helm upgrade --install --wait to guarantee clean zero-downtime rollouts.
 # =============================================================================
 
-trigger: none 
+trigger:
+  branches:
+    include:
+      - master
+      - main
+  paths:
+    exclude:
+      - README.md
+      - app-screeshots/*
+      - monitoring/*
 
 variables:
   imageName: 'task'
@@ -18,19 +27,18 @@ variables:
 
 stages:
 - stage: FullDeploy
-  displayName: "CI/CD: Build, Push & Deploy to K8s"
+  displayName: "CI/CD: Build, Push & Helm Deploy to K8s"
   jobs:
     # -------------------------------------------------------------------------
     # JOB 1: Build & Push Images with Buildx
     # -------------------------------------------------------------------------
     - job: BuildPush
       displayName: "Build & Push Container Images"
-      pool: 
+      pool:
         name: 'cluster agent'
       steps:
-        # Secure login without hardcoded passwords
         - task: Docker@2
-          displayName: 'Login to ACR via Service Connection'
+          displayName: 'Login to GHCR via Service Connection'
           inputs:
             command: login
             containerRegistry: '$(dockerRegistryServiceConnection)'
@@ -64,16 +72,23 @@ stages:
           displayName: "Build & Push Backend (Buildx)"
 
     # -------------------------------------------------------------------------
-    # JOB 2: Deploy & Update Kubernetes Cluster
+    # JOB 2: Deploy & Update Kubernetes Cluster via Helm
     # -------------------------------------------------------------------------
     - job: ApplyK8s
-      displayName: "Deploy to Kubernetes Cluster"
-      dependsOn: BuildPush 
+      displayName: "Deploy to Kubernetes with Helm"
+      dependsOn: BuildPush
       pool:
         name: 'k8s-cluster-agent'
       steps:
         - script: |
-            echo "==> Verifying ACR imagePullSecret in task-app namespace..."
+            if ! command -v helm >/dev/null 2>&1; then
+              echo "==> Installing Helm 3..."
+              curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+            fi
+            helm version
+
+            kubectl create namespace task-app --dry-run=client -o yaml | kubectl apply -f -
+
             if [ -n "$(ACR_PASSWORD)" ] && [ -n "$(ACR_USERNAME)" ]; then
               kubectl create secret docker-registry acr-secret \
                 --docker-server=$(registry) \
@@ -84,29 +99,22 @@ stages:
             else
               echo "Using existing acr-secret in task-app namespace."
             fi
-          displayName: 'Ensure ACR Secret'
+          displayName: 'Ensure Helm, Namespace & Registry Secret'
 
         - script: |
-            echo "==> Applying Namespace, Core Configs & Storage..."
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/namespace.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/secret.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/configmap.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/postgres-pv.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/postgres-pvc.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/data-services.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/ingress.yaml
-          displayName: 'Apply Configs, Storage & Services'
+            echo "==> Linting Helm chart..."
+            helm lint $(System.DefaultWorkingDirectory)/helm/task-app
 
-        - script: |
-            echo "==> Applying Deployments..."
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/frontend.yaml
-            kubectl apply -f $(System.DefaultWorkingDirectory)/k8s/backend.yaml
+            echo "==> Deploying Helm release task-app with image tag $(Build.BuildId)..."
+            helm upgrade --install task-app $(System.DefaultWorkingDirectory)/helm/task-app \
+              --namespace task-app \
+              --create-namespace \
+              --set backend.image.tag=$(Build.BuildId) \
+              --set frontend.image.tag=$(Build.BuildId) \
+              --wait \
+              --timeout 300s
 
-            echo "==> Updating Deployment Images to Build ID: $(Build.BuildId)..."
-            kubectl set image deployment/backend-deployment backend=$(registry)/$(imageName)-backend:$(Build.BuildId) -n task-app
-            kubectl set image deployment/frontend-deployment frontend=$(registry)/$(imageName)-frontend:$(Build.BuildId) -n task-app
-
-            echo "==> Verifying Rollout Status..."
-            kubectl rollout status deployment/backend-deployment --timeout=300s -n task-app
-            kubectl rollout status deployment/frontend-deployment --timeout=300s -n task-app
-          displayName: 'Deploy & Verify Rollout'
+            echo "==> Verifying Helm release & cluster pods..."
+            helm list -n task-app
+            kubectl get pods,svc,ingress -n task-app
+          displayName: 'Deploy with Helm & Verify Rollout'

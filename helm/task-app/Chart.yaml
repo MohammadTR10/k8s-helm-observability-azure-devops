@@ -1,0 +1,6 @@
+apiVersion: v2
+name: task-app
+description: Helm chart for the Fullstack Microservices Task Application (React, Go Gin, PostgreSQL, Redis)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

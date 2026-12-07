@@ -1,0 +1,60 @@
+# kube-prometheus-stack overrides for a small local cluster
+alertmanager:
+  enabled: false
+
+# kubeadm binds these to 127.0.0.1 -> they'd show as DOWN targets; disable to avoid noise
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 256Mi }
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    retentionSize: 2GB
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { cpu: 1000m, memory: 1Gi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 256Mi }
+
+prometheus-node-exporter:
+  tolerations:
+    - operator: Exists
+      effect: NoSchedule
+  resources:
+    requests: { cpu: 20m, memory: 24Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+
+grafana:
+  adminPassword: admin123
+  service:
+    type: NodePort
+    nodePort: 30300
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 500m, memory: 768Mi }
+  additionalDataSources:
+    - name: Elasticsearch-Logs
+      type: elasticsearch
+      uid: elasticsearch-logs
+      access: proxy
+      url: http://elasticsearch.monitoring.svc.cluster.local:9200
+      jsonData:
+        index: "k8s-logs-*"
+        timeField: "@timestamp"
+        logMessageField: log
