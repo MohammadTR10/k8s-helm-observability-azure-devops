@@ -21,6 +21,29 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z {{ .Values.config.postgresHost }} {{ .Values.postgres.port }}; do
+                echo "Waiting for PostgreSQL at {{ .Values.config.postgresHost }}:{{ .Values.postgres.port }}..."
+                sleep 2
+              done
+              until nc -z {{ .Values.config.redisHost }} {{ .Values.redis.port }}; do
+                echo "Waiting for Redis at {{ .Values.config.redisHost }}:{{ .Values.redis.port }}..."
+                sleep 2
+              done
+              echo "PostgreSQL and Redis are reachable!"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
       containers:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"

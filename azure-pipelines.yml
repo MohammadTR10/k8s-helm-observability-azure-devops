@@ -1,12 +1,12 @@
 # =============================================================================
-# CI/CD Pipeline - Azure DevOps (Docker Buildx + Helm Deploy to K8s)
+# GitOps CI Pipeline - Azure DevOps (Docker Buildx + Tag Update for ArgoCD)
 # =============================================================================
-# Features:
-# 1. Auto-triggers on git push to master/main (ignores pure doc/monitoring edits).
-# 2. Zero plaintext secrets in Git (Uses Azure Service Connection).
-# 3. Multi-stage Docker Buildx with registry caching.
-# 4. Immutable image tagging using Build ID (No reliance on :latest).
-# 5. Helm upgrade --install --wait to guarantee clean zero-downtime rollouts.
+# Separation of Concerns (CI vs CD):
+# - CI (Azure DevOps): Triggers ONLY on backend/* or frontend/* code changes.
+#   Builds & pushes immutable container images to GHCR, then updates the image
+#   tags in helm/task-app/values.yaml and commits back to Git with [skip ci].
+# - CD (ArgoCD): Runs inside Kubernetes, watches helm/task-app/ in Git, and
+#   automatically syncs & self-heals the cluster (no K8s credentials in CI!).
 # =============================================================================
 
 trigger:
@@ -15,28 +15,28 @@ trigger:
       - master
       - main
   paths:
-    exclude:
-      - README.md
-      - app-screeshots/*
-      - monitoring/*
+    include:
+      - backend/*
+      - frontend/*
 
 variables:
   imageName: 'task'
   registry: 'ghcr.io/mohammadtr10'
   dockerRegistryServiceConnection: 'myACRConnection'
+  githubRepo: 'github.com/MohammadTR10/k8s-helm-observability-azure-devops.git'
 
 stages:
-- stage: FullDeploy
-  displayName: "CI/CD: Build, Push & Helm Deploy to K8s"
+- stage: BuildAndUpdateGitOps
+  displayName: "CI: Build, Push & Update GitOps Manifests"
   jobs:
-    # -------------------------------------------------------------------------
-    # JOB 1: Build & Push Images with Buildx
-    # -------------------------------------------------------------------------
     - job: BuildPush
-      displayName: "Build & Push Container Images"
+      displayName: "Build, Push Images & Bump Helm Tags"
       pool:
         name: 'cluster agent'
       steps:
+        - checkout: self
+          persistCredentials: true
+
         - task: Docker@2
           displayName: 'Login to GHCR via Service Connection'
           inputs:
@@ -71,50 +71,31 @@ stages:
               ./backend
           displayName: "Build & Push Backend (Buildx)"
 
-    # -------------------------------------------------------------------------
-    # JOB 2: Deploy & Update Kubernetes Cluster via Helm
-    # -------------------------------------------------------------------------
-    - job: ApplyK8s
-      displayName: "Deploy to Kubernetes with Helm"
-      dependsOn: BuildPush
-      pool:
-        name: 'k8s-cluster-agent'
-      steps:
         - script: |
-            if ! command -v helm >/dev/null 2>&1; then
-              echo "==> Installing Helm 3..."
-              curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+            echo "==> Updating image tags in helm/task-app/values.yaml to Build ID: $(Build.BuildId)..."
+            sed -i '/task-backend/{n;s/tag: .*/tag: "$(Build.BuildId)"/;}' helm/task-app/values.yaml
+            sed -i '/task-frontend/{n;s/tag: .*/tag: "$(Build.BuildId)"/;}' helm/task-app/values.yaml
+
+            git diff helm/task-app/values.yaml
+
+            git config user.name "Azure DevOps CI"
+            git config user.email "ci-bot@azuredevops.local"
+            git add helm/task-app/values.yaml
+
+            if git diff --cached --quiet; then
+              echo "No tag changes to commit."
+              exit 0
             fi
-            helm version
 
-            kubectl create namespace task-app --dry-run=client -o yaml | kubectl apply -f -
+            git commit -m "chore(gitops): bump image tags to $(Build.BuildId) [skip ci]"
+            git push origin HEAD:master
 
-            if [ -n "$(ACR_PASSWORD)" ] && [ -n "$(ACR_USERNAME)" ]; then
-              kubectl create secret docker-registry acr-secret \
-                --docker-server=$(registry) \
-                --docker-username=$(ACR_USERNAME) \
-                --docker-password=$(ACR_PASSWORD) \
-                --namespace=task-app --save-config --dry-run=client -o yaml | kubectl apply -f -
-              echo "acr-secret updated successfully."
+            if [ -n "$GITHUB_PAT" ] && [ "$GITHUB_PAT" != '$(GITHUB_PAT)' ]; then
+              echo "==> Pushing updated values.yaml to GitHub for ArgoCD sync..."
+              git push "https://MohammadTR10:${GITHUB_PAT}@$(githubRepo)" HEAD:main
             else
-              echo "Using existing acr-secret in task-app namespace."
+              echo "NOTE: GITHUB_PAT variable is not set; pushed to Azure Repos only."
             fi
-          displayName: 'Ensure Helm, Namespace & Registry Secret'
-
-        - script: |
-            echo "==> Linting Helm chart..."
-            helm lint $(System.DefaultWorkingDirectory)/helm/task-app
-
-            echo "==> Deploying Helm release task-app with image tag $(Build.BuildId)..."
-            helm upgrade --install task-app $(System.DefaultWorkingDirectory)/helm/task-app \
-              --namespace task-app \
-              --create-namespace \
-              --set backend.image.tag=$(Build.BuildId) \
-              --set frontend.image.tag=$(Build.BuildId) \
-              --wait \
-              --timeout 300s
-
-            echo "==> Verifying Helm release & cluster pods..."
-            helm list -n task-app
-            kubectl get pods,svc,ingress -n task-app
-          displayName: 'Deploy with Helm & Verify Rollout'
+          displayName: "Update Helm Tags in Git (GitOps)"
+          env:
+            GITHUB_PAT: $(GITHUB_PAT)
