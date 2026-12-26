@@ -6,6 +6,12 @@ configs:
   params:
     # Run HTTP behind local NodePort (no self-signed TLS redirect loop in local lab)
     server.insecure: true
+  cm:
+    # Local bare-metal/Vagrant Ingress has no cloud LoadBalancer IP, so mark Ingress Healthy
+    resource.customizations.health.networking.k8s.io_Ingress: |
+      hs = {}
+      hs.status = "Healthy"
+      return hs
 
 # Disable optional components to save RAM on worker-1
 dex:
