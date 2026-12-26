@@ -21,6 +21,8 @@ notifications:
   enabled: false
 
 server:
+  deploymentStrategy:
+    type: Recreate
   service:
     type: NodePort
     nodePortHttp: 30400
@@ -29,8 +31,7 @@ server:
       cpu: 50m
       memory: 64Mi
     limits:
-      cpu: 300m
-      memory: 256Mi
+      memory: 512Mi
 
 controller:
   resources:
@@ -38,17 +39,17 @@ controller:
       cpu: 100m
       memory: 128Mi
     limits:
-      cpu: 500m
-      memory: 512Mi
+      memory: 768Mi
 
 repoServer:
+  deploymentStrategy:
+    type: Recreate
   resources:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
-      cpu: 300m
-      memory: 256Mi
+      memory: 512Mi
 
 applicationSet:
   resources:
@@ -56,8 +57,7 @@ applicationSet:
       cpu: 25m
       memory: 32Mi
     limits:
-      cpu: 100m
-      memory: 128Mi
+      memory: 256Mi
 
 redis:
   resources:
@@ -65,5 +65,4 @@ redis:
       cpu: 25m
       memory: 32Mi
     limits:
-      cpu: 100m
-      memory: 128Mi
+      memory: 256Mi
