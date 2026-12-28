@@ -14,7 +14,7 @@ const App = () => (
       fontWeight: 'bold',
       borderRadius: '5px'
     }}>
-      Abu-AlAbbas5
+      Abu-AlAbbas-new
     </div>
 
     <ExercisesList />
