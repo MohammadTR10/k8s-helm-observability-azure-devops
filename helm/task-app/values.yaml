@@ -34,7 +34,7 @@ backend:
     readinessPeriod: 10
 
 frontend:
-  replicas: 3
+  replicas: 2
   image:
     repository: ghcr.io/mohammadtr10/task-frontend
     tag: latest
